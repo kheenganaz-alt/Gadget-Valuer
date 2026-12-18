@@ -1,16 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.google.com/apk/res/android"
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Clean stylized phone frame inside adaptive safe zone -->
     <path
-        android:fillColor="#10B981"
-        android:pathData="M34,14h40c2.2,0 4,1.8 4,4v72c0,2.2 -1.8,4 -4,4H34c-2.2,0 -4,-1.8 -4,-4V18c0,-2.2 1.8,-4 4,-4z" />
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,24h34c3.3,0 6,2.7 6,6v48c0,3.3 -2.7,6 -6,6H37c-3.3,0 -6,-2.7 -6,-6V30c0,-3.3 2.7,-6 6,-6z" />
     <path
-        android:fillColor="#000000"
-        android:pathData="M32,22h44v58H32z" />
+        android:fillColor="#1F2937"
+        android:pathData="M36,31h36v42H36z" />
+    <!-- Scanner corner brackets in vibrant lavender -->
     <path
-        android:fillColor="#FBBF24"
-        android:pathData="M54,84a4,4 0,1,1 0,-8 4,4 0,0,1 0,8z" />
+        android:fillColor="#A78BFA"
+        android:pathData="M42,37h8v2.5h-5.5v5.5H42zM58,37h8v8h-2.5v-5.5H58zM42,59h2.5v5.5H50V67h-8zM63.5,59H66v8h-8v-2.5h5.5z" />
+    <!-- Bold Naira-inspired valuation pulse inside scanner -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M47.5,58V44h3.2l6.6,9.4V44h3.2v14h-3.2l-6.6,-9.4V58z" />
+    <path
+        android:fillColor="#C4B5FD"
+        android:pathData="M44.5,48.8h19v2h-19zM44.5,52.6h19v2h-19z" />
+    <!-- Home bar dot -->
+    <path
+        android:fillColor="#6D28D9"
+        android:pathData="M54,80a2.2,2.2 0,1,1 0,-4.4 2.2,2.2 0,0,1 0,4.4z" />
 </vector>

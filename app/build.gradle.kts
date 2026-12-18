@@ -4,6 +4,7 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.google.devtools.ksp)
+  alias(libs.plugins.google.gms.google.services)
   alias(libs.plugins.secrets)
 }
 
@@ -15,8 +16,8 @@ android {
     applicationId = "com.aistudio.gadgetvaluerng.abcxyz"
     minSdk = 24
     targetSdk = 35
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "2.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -55,10 +56,15 @@ android {
   }
 
   secrets {
-    // A name of properties file containing secret keys
     propertiesFileName = ".env"
-    // A name of properties file containing default values for target environment keys
     defaultPropertiesFileName = ".env.example"
+  }
+}
+
+configurations.all {
+  resolutionStrategy {
+    // firebase-auth 24.1.0+ ships Kotlin 2.3.0 metadata; keep 24.0.1 compatible with Kotlin 2.0.21.
+    force("com.google.firebase:firebase-auth:24.0.1")
   }
 }
 
@@ -68,7 +74,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.activity.compose)
-  
+
   // Compose
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.compose.ui)
@@ -76,21 +82,33 @@ dependencies {
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.material.icons.extended)
-  
+
   // Navigation & Serialization
   implementation(libs.androidx.navigation.compose)
   implementation(libs.kotlinx.serialization.json)
 
-  // Room Database
-  implementation(libs.androidx.room.runtime)
-  implementation(libs.androidx.room.ktx)
-  ksp(libs.androidx.room.compiler)
+  // Firebase BoM + AI Logic + App Check + Firestore + Auth
+  implementation(platform(libs.firebase.bom))
+  implementation(libs.firebase.ai)
+  implementation(libs.firebase.appcheck.recaptcha)
+  implementation(libs.firebase.appcheck.debug)
+  implementation(libs.firebase.firestore)
+  implementation(libs.firebase.auth)
 
-  // Retrofit, OkHttp
-  implementation(libs.retrofit)
-  implementation(libs.retrofit.converter.serialization)
-  implementation(libs.okhttp)
-  implementation(libs.okhttp.logging)
+  // Credential Manager & Google Sign-In
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
+
+  // CameraX live viewfinder & capture
+  implementation(libs.androidx.camera.core)
+  implementation(libs.androidx.camera.camera2)
+  implementation(libs.androidx.camera.lifecycle)
+  implementation(libs.androidx.camera.view)
+  implementation(libs.guava.android)
+
+  // DataStore Preferences (theme toggle)
+  implementation(libs.androidx.datastore.preferences)
 
   // Image loading
   implementation(libs.coil.compose)

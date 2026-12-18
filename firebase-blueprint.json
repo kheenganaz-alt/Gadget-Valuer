@@ -1,0 +1,152 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated user account metadata stored privately per user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "email": { "type": "string", "description": "Verified account email." },
+        "photoUrl": { "type": "string", "description": "Optional profile avatar URL." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "GadgetScan": {
+      "title": "Gadget Scan Valuation",
+      "description": "AI-assisted Nigerian gadget valuation record owned by a single user.",
+      "type": "object",
+      "properties": {
+        "gadgetName": { "type": "string" },
+        "brand": { "type": "string" },
+        "model": { "type": "string" },
+        "category": { "type": "string", "enum": ["Phone", "Laptop", "Tablet", "Smartwatch", "Other"] },
+        "estimatedSpecs": { "type": "string" },
+        "confidenceScore": { "type": "integer" },
+        "ukUsedMin": { "type": "integer" },
+        "ukUsedMax": { "type": "integer" },
+        "fairlyUsedMin": { "type": "integer" },
+        "fairlyUsedMax": { "type": "integer" },
+        "marketTrend": { "type": "string", "enum": ["rising", "stable", "falling"] },
+        "conditionFactors": { "type": "array" },
+        "commonIssues": { "type": "array" },
+        "resaleAdvice": { "type": "string" },
+        "similarAlternatives": { "type": "array" },
+        "localMarketAnalysis": { "type": "string" },
+        "screenVerificationTips": { "type": "string" },
+        "batteryInspectionTips": { "type": "string" },
+        "lockVerificationTips": { "type": "string" },
+        "standardRepairsWarning": { "type": "string" },
+        "physicalCondition": { "type": "string" },
+        "adjustedMin": { "type": "integer" },
+        "adjustedMax": { "type": "integer" },
+        "thumbnailBase64": { "type": "string", "description": "Optional compressed JPEG thumbnail base64." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "gadgetName", "brand", "model", "category", "estimatedSpecs",
+        "confidenceScore", "ukUsedMin", "ukUsedMax", "fairlyUsedMin", "fairlyUsedMax",
+        "marketTrend", "conditionFactors", "commonIssues", "resaleAdvice",
+        "similarAlternatives", "physicalCondition", "adjustedMin", "adjustedMax",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "SavedComparison": {
+      "title": "Saved Comparison",
+      "description": "User-saved two-mode gadget comparison (price_usage or benchmark).",
+      "type": "object",
+      "properties": {
+        "gadgetAName": { "type": "string" },
+        "gadgetBName": { "type": "string" },
+        "mode": { "type": "string", "enum": ["price_usage", "benchmark"] },
+        "gadgetAUkMin": { "type": "integer" },
+        "gadgetAUkMax": { "type": "integer" },
+        "gadgetAFairlyMin": { "type": "integer" },
+        "gadgetAFairlyMax": { "type": "integer" },
+        "gadgetBUkMin": { "type": "integer" },
+        "gadgetBUkMax": { "type": "integer" },
+        "gadgetBFairlyMin": { "type": "integer" },
+        "gadgetBFairlyMax": { "type": "integer" },
+        "summary": { "type": "string" },
+        "verdict": { "type": "string" },
+        "detailRows": { "type": "array", "description": "Entries formatted as Label||ValueA||ValueB." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "gadgetAName", "gadgetBName", "mode",
+        "gadgetAUkMin", "gadgetAUkMax", "gadgetAFairlyMin", "gadgetAFairlyMax",
+        "gadgetBUkMin", "gadgetBUkMax", "gadgetBFairlyMin", "gadgetBFairlyMax",
+        "summary", "verdict", "detailRows", "createdAt", "updatedAt"
+      ]
+    },
+    "Shop": {
+      "title": "Registered Gadget Shop",
+      "description": "Public directory listing for gadget shops filtered by Nigerian state; only approved shops are publicly queryable.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "shopName": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "phone": { "type": "string" },
+        "whatsapp": { "type": "string" },
+        "state": { "type": "string" },
+        "city": { "type": "string" },
+        "address": { "type": "string" },
+        "categories": { "type": "array" },
+        "description": { "type": "string" },
+        "logoBase64": { "type": "string" },
+        "hasVerificationDoc": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "suspended"] },
+        "verified": { "type": "boolean" },
+        "rating": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "ownerUid", "shopName", "ownerName", "phone", "whatsapp",
+        "state", "city", "address", "categories", "hasVerificationDoc",
+        "status", "verified", "rating", "createdAt", "updatedAt"
+      ]
+    },
+    "ShopVerification": {
+      "title": "Shop Private Verification Record",
+      "description": "Private email and optional CAC/business verification document accessible only to the shop owner and admins.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "email": { "type": "string" },
+        "verificationDocName": { "type": "string" },
+        "verificationDocBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["ownerUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile."
+    },
+    "/users/{userId}/scans/{scanId}": {
+      "schema": { "$ref": "#/entities/GadgetScan" },
+      "description": "Private user gadget scan valuation history."
+    },
+    "/users/{userId}/comparisons/{comparisonId}": {
+      "schema": { "$ref": "#/entities/SavedComparison" },
+      "description": "Private user saved gadget comparisons."
+    },
+    "/shops/{shopId}": {
+      "schema": { "$ref": "#/entities/Shop" },
+      "description": "Registered gadget shops; public list restricted to status == approved."
+    },
+    "/shops/{shopId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/ShopVerification" },
+      "description": "Owner- and admin-only shop email and business verification document."
+    }
+  }
+}
