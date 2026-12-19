@@ -636,7 +636,8 @@ private fun ResultSuccessContent(
             brand = result.brand,
             category = result.category,
             ukMin = result.ukUsedMin,
-            ukMax = result.ukUsedMax
+            ukMax = result.ukUsedMax,
+            deviceName = result.name
         )
 
         // Similar Alternatives

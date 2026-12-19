@@ -36,11 +36,15 @@ class GadgetRepository(val db: FirebaseFirestore) {
 
     companion object {
         const val ADMIN_EMAIL = "kheenganaz@gmail.com"
+        val ADMIN_EMAILS = setOf("kheenganaz@gmail.com", "kheenganaz05@gmail.com")
+
+        fun isAdminEmail(email: String?): Boolean =
+            email?.trim()?.lowercase() in ADMIN_EMAILS
     }
 
     fun isVerifiedAdminUser(): Boolean {
         val user = auth.currentUser ?: return false
-        return user.isEmailVerified && user.email.equals(ADMIN_EMAIL, ignoreCase = true)
+        return user.isEmailVerified && isAdminEmail(user.email)
     }
 
     suspend fun checkIsAdmin(): Boolean = isVerifiedAdminUser()
@@ -286,6 +290,33 @@ class GadgetRepository(val db: FirebaseFirestore) {
         )
     }
 
+    fun observeAllApprovedShops(): Flow<List<ShopDoc>> = flow {
+        val uid = requireUserId()
+        val path = "shops"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("status", "approved")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        ShopDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.shopName.lowercase() }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     fun observeMyShops(uid: String): Flow<List<ShopDoc>> = flow {
         require(uid.isNotBlank()) { "UID must not be blank" }
         val path = "shops"
@@ -440,7 +471,7 @@ class GadgetRepository(val db: FirebaseFirestore) {
         val docPath = "shops/$shopId"
         return try {
             requireUserId()
-            check(isVerifiedAdminUser()) { "Only the verified admin account ($ADMIN_EMAIL) can moderate shops." }
+            check(isVerifiedAdminUser()) { "Only authorized admin accounts can moderate shops." }
             require(newStatus in listOf("pending", "approved", "rejected", "suspended"))
             db.document(docPath).update(
                 mapOf(
@@ -462,7 +493,7 @@ class GadgetRepository(val db: FirebaseFirestore) {
         val docPath = "shops/$shopId"
         return try {
             requireUserId()
-            check(isVerifiedAdminUser()) { "Only the verified admin account ($ADMIN_EMAIL) can change shop state." }
+            check(isVerifiedAdminUser()) { "Only authorized admin accounts can change shop state." }
             db.document(docPath).update(
                 mapOf(
                     "state" to newState.trim().take(50),
@@ -501,7 +532,7 @@ class GadgetRepository(val db: FirebaseFirestore) {
     suspend fun seedStarterShopsAsAdmin(): Result<Int> {
         return try {
             val uid = requireUserId()
-            check(isVerifiedAdminUser()) { "Only the verified admin account ($ADMIN_EMAIL) can seed starter shops." }
+            check(isVerifiedAdminUser()) { "Only authorized admin accounts can seed starter shops." }
             val starters = listOf(
                 ShopDoc(
                     ownerUid = uid,

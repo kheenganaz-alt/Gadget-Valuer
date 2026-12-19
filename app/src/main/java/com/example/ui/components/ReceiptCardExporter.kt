@@ -247,3 +247,32 @@ fun postLocalAlertNotification(context: Context, title: String, message: String,
         NotificationManagerCompat.from(context).notify(notificationId, builder.build())
     }
 }
+
+/** Escapes a single CSV field per RFC 4180. */
+fun csvEscape(value: String): String {
+    val clean = value.replace("\r", " ").replace("\n", " ")
+    return if (clean.contains(',') || clean.contains('"')) {
+        "\"${clean.replace("\"", "\"\"")}\""
+    } else clean
+}
+
+/** Writes CSV content into cache/shared_cards and opens the Android share sheet via FileProvider. */
+fun exportCsvReport(
+    context: Context,
+    filename: String,
+    csvContent: String,
+    chooserTitle: String = "Export CSV Report"
+) {
+    val safeName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "export.csv" }
+    val dir = File(context.cacheDir, "shared_cards").apply { mkdirs() }
+    val outFile = File(dir, safeName)
+    outFile.writeText(csvContent, Charsets.UTF_8)
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/csv"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, safeName)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, chooserTitle))
+}

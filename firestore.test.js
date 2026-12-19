@@ -547,3 +547,164 @@ test("Shop reports, reviews, featured listings, and edit requests enforce strict
   );
 });
 
+test("Second admin account kheenganaz05@gmail.com is authorized when verified, denied when unverified", async () => {
+  const unverifiedSecondDb = testEnv.authenticatedContext("admin2_unv", {
+    email: "kheenganaz05@gmail.com",
+    email_verified: false,
+  }).firestore();
+  const verifiedSecondDb = testEnv.authenticatedContext("admin2_ver", {
+    email: "kheenganaz05@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const now = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    aliceDb.collection("shops").doc("shop_a2").set(validShop(ALICE_UID, { deliveryAvailable: true, openingHours: "9am - 6pm" }))
+  );
+
+  await assertFails(unverifiedSecondDb.collection("shops").get());
+  await assertFails(
+    unverifiedSecondDb.collection("shops").doc("shop_a2").update({ status: "approved", verified: true, updatedAt: new Date(Date.now() - 1000) })
+  );
+
+  await assertSucceeds(verifiedSecondDb.collection("shops").get());
+  await assertSucceeds(
+    verifiedSecondDb.collection("shops").doc("shop_a2").update({ status: "approved", verified: true, updatedAt: new Date(Date.now() - 1000) })
+  );
+  await assertSucceeds(
+    verifiedSecondDb.collection("auditLogs").doc("log_a2").set({
+      adminEmail: "kheenganaz05@gmail.com",
+      action: "Approved & Verified",
+      targetType: "shop",
+      targetId: "shop_a2",
+      targetName: "Apex Tech Plaza",
+      createdAt: now,
+    })
+  );
+});
+
+test("Favorites, watchlist targetPriceNgn, seller mark-sold, and collectionGroup reads work securely", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: "Kheenganaz@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const now = new Date(Date.now() - 3000);
+
+  // Favorite shops & deals: strict owner isolation
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("favoriteShops").doc("shop_live").set({
+      shopId: "shop_live",
+      shopName: "Apex Tech Plaza",
+      state: "Lagos",
+      city: "Ikeja",
+      savedAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("favoriteShops").get());
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("favoriteShops").doc("shop_live").update({ city: "Abuja" })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("favoriteDeals").doc("l1").set({
+      listingId: "l1",
+      shopId: "shop_live",
+      shopName: "Apex Tech Plaza",
+      title: "iPhone 14 Pro 256GB",
+      condition: "UK Used",
+      priceNgn: 780000,
+      savedAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("favoriteDeals").doc("l1").get());
+
+  // Watchlist targetPriceNgn create & update
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("watchlist").doc("w_target").set({
+      gadgetName: "iPhone 14",
+      brand: "Apple",
+      category: "Phone",
+      latestUkMin: 550000,
+      latestUkMax: 620000,
+      latestFairlyMin: 460000,
+      latestFairlyMax: 520000,
+      marketTrend: "falling",
+      pricePoints: ["1730000000000|585000|490000"],
+      targetPriceNgn: 560000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("watchlist").doc("w_target").update({
+      targetPriceNgn: 540000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Seller mark-sold rule + approved collectionGroup("listings") + collectionGroup("reviews")
+  await assertSucceeds(aliceDb.collection("shops").doc("shop_live").set(validShop(ALICE_UID, { deliveryAvailable: true })));
+  await assertSucceeds(
+    adminDb.collection("shops").doc("shop_live").update({ status: "approved", verified: true, updatedAt: new Date(Date.now() - 2000) })
+  );
+  await assertSucceeds(
+    aliceDb.collection("shops").doc("shop_live").collection("listings").doc("l_stock").set({
+      shopId: "shop_live",
+      shopName: "Apex Tech Plaza",
+      ownerUid: ALICE_UID,
+      title: "MacBook Pro M1",
+      condition: "UK Used",
+      priceNgn: 920000,
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  // Owner CANNOT self-approve pending listing
+  await assertFails(
+    aliceDb.collection("shops").doc("shop_live").collection("listings").doc("l_stock").update({
+      status: "approved",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  // Admin approves listing
+  await assertSucceeds(
+    adminDb.collection("shops").doc("shop_live").collection("listings").doc("l_stock").update({
+      status: "approved",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  // Signed-in users can query approved deals via collectionGroup("listings")
+  await assertSucceeds(
+    bobDb.collectionGroup("listings").where("status", "==", "approved").get()
+  );
+  // Bob CANNOT mark Alice's listing sold
+  await assertFails(
+    bobDb.collection("shops").doc("shop_live").collection("listings").doc("l_stock").update({
+      status: "sold",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  // Owner CAN mark own approved listing sold
+  await assertSucceeds(
+    aliceDb.collection("shops").doc("shop_live").collection("listings").doc("l_stock").update({
+      status: "sold",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // collectionGroup("reviews") read allowed for signed-in users
+  await assertSucceeds(
+    bobDb.collection("shops").doc("shop_live").collection("reviews").doc(BOB_UID).set({
+      authorUid: BOB_UID,
+      authorName: "Bob",
+      rating: 5,
+      comment: "Great shop!",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(aliceDb.collectionGroup("reviews").get());
+});

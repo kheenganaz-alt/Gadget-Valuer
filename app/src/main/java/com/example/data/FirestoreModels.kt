@@ -135,6 +135,7 @@ data class WatchlistItemDoc(
     val marketTrend: String = "stable",
     val pricePoints: List<String> = emptyList(), // "epochMs|ukMid|fairlyMid"
     val targetPriceNote: String? = null,
+    val targetPriceNgn: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -149,6 +150,7 @@ data class WatchlistItemDoc(
         "marketTrend" to if (marketTrend in listOf("rising", "stable", "falling")) marketTrend else "stable",
         "pricePoints" to pricePoints.takeLast(30),
         "targetPriceNote" to targetPriceNote?.trim()?.take(200)?.takeIf { it.isNotEmpty() },
+        "targetPriceNgn" to targetPriceNgn?.coerceIn(0L, 100_000_000L),
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     ).filterValues { it != null }.mapValues { it.value!! }
@@ -174,6 +176,8 @@ data class ShopDoc(
     val status: String = "pending", // "pending", "approved", "rejected", "suspended"
     val verified: Boolean = false,
     val rating: Double = 4.5,
+    val deliveryAvailable: Boolean = false,
+    val openingHours: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -194,6 +198,8 @@ data class ShopDoc(
         "status" to status,
         "verified" to verified,
         "rating" to rating.coerceIn(0.0, 5.0),
+        "deliveryAvailable" to deliveryAvailable,
+        "openingHours" to openingHours?.trim()?.take(100)?.takeIf { it.isNotEmpty() },
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     ).filterValues { it != null }.mapValues { it.value!! }
@@ -249,7 +255,7 @@ data class ShopListingDoc(
     val condition: String = "UK Used", // "UK Used", "Fairly Used", "Brand new"
     val priceNgn: Long = 0L,
     val notes: String? = null,
-    val status: String = "pending", // "pending", "approved", "rejected"
+    val status: String = "pending", // "pending", "approved", "rejected", "sold"
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -294,6 +300,30 @@ data class AppNotificationDoc(
     val category: String = "info", // "shop_status", "listing_status", "edit_status", "info"
     val read: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FavoriteShopDoc(
+    @DocumentId val id: String = "",
+    val shopId: String = "",
+    val shopName: String = "",
+    val state: String = "",
+    val city: String = "",
+    @ServerTimestamp val savedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FavoriteDealDoc(
+    @DocumentId val id: String = "",
+    val listingId: String = "",
+    val shopId: String = "",
+    val shopName: String = "",
+    val title: String = "",
+    val condition: String = "UK Used",
+    val priceNgn: Long = 0L,
+    @ServerTimestamp val savedAt: Timestamp? = null
 )
 
 enum class ComparisonMode(val key: String, val title: String, val subtitle: String) {

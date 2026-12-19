@@ -11,6 +11,8 @@ import com.example.data.AppNotificationDoc
 import com.example.data.AuditLogDoc
 import com.example.data.ComparisonDoc
 import com.example.data.ComparisonMode
+import com.example.data.FavoriteDealDoc
+import com.example.data.FavoriteShopDoc
 import com.example.data.GadgetCommunityRepository
 import com.example.data.GadgetRepository
 import com.example.data.GadgetScanDoc
@@ -117,9 +119,12 @@ class MainViewModel(
         return true
     }
 
-    // --- Snackbar Events ---
+    // --- Snackbar & Target Alert Events ---
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    private val _targetHitEvents = MutableSharedFlow<Pair<String, Long>>(extraBufferCapacity = 4)
+    val targetHitEvents: SharedFlow<Pair<String, Long>> = _targetHitEvents.asSharedFlow()
 
     fun emitMessage(message: String) {
         _snackbarEvents.tryEmit(message)
@@ -229,6 +234,43 @@ class MainViewModel(
     val approvedShopsByState: StateFlow<List<ShopDoc>> = _selectedState
         .flatMapLatest { state ->
             repository.observeApprovedShopsByState(state)
+                .catch { e -> if (e is CancellationException) throw e; emit(emptyList()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allApprovedShops: StateFlow<List<ShopDoc>> = repository.observeAllApprovedShops()
+        .catch { e -> if (e is CancellationException) throw e; emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allApprovedDeals: StateFlow<List<ShopListingDoc>> = communityRepository.observeAllApprovedListingsForFeed(currentUserId)
+        .catch { e -> if (e is CancellationException) throw e; emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val shopReviewStats: StateFlow<Map<String, Pair<Double, Int>>> = communityRepository.observeAllReviewStats(currentUserId)
+        .catch { e -> if (e is CancellationException) throw e; emit(emptyMap()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val favoriteShops: StateFlow<List<FavoriteShopDoc>> = communityRepository.observeFavoriteShops(currentUserId)
+        .catch { e -> if (e is CancellationException) throw e; emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val favoriteShopIds: StateFlow<Set<String>> = favoriteShops
+        .map { list -> list.map { it.shopId }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val favoriteDeals: StateFlow<List<FavoriteDealDoc>> = communityRepository.observeFavoriteDeals(currentUserId)
+        .catch { e -> if (e is CancellationException) throw e; emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val favoriteDealIds: StateFlow<Set<String>> = favoriteDeals
+        .map { list -> list.map { it.listingId }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    private val _managedShopId = MutableStateFlow<String?>(null)
+    val sellerListings: StateFlow<List<ShopListingDoc>> = _managedShopId
+        .flatMapLatest { shopId ->
+            if (shopId.isNullOrBlank()) flowOf(emptyList())
+            else communityRepository.observeMyShopListings(shopId, currentUserId)
                 .catch { e -> if (e is CancellationException) throw e; emit(emptyList()) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -483,7 +525,14 @@ class MainViewModel(
                     trend = latest.marketTrend,
                     existingPoints = item.pricePoints
                 ).onSuccess {
-                    emitMessage("Updated live price for ${item.gadgetName}.")
+                    val mid = (latest.ukUsedMin + latest.ukUsedMax) / 2L
+                    val target = item.targetPriceNgn
+                    if (target != null && target > 0L && (latest.ukUsedMin <= target || mid <= target)) {
+                        _targetHitEvents.tryEmit(item.gadgetName to mid)
+                        emitMessage("Target hit for ${item.gadgetName}!")
+                    } else {
+                        emitMessage("Updated live price for ${item.gadgetName}.")
+                    }
                 }.onFailure { e ->
                     emitMessage(e.localizedMessage ?: "Could not save price snapshot.")
                 }
@@ -497,11 +546,66 @@ class MainViewModel(
         }
     }
 
+    fun updateWatchlistTargetPrice(watchId: String, targetPriceNgn: Long?) {
+        viewModelScope.launch {
+            communityRepository.updateWatchlistTargetPrice(watchId, targetPriceNgn)
+                .onSuccess {
+                    emitMessage(if (targetPriceNgn != null) "Target price alert updated." else "Target price alert cleared.")
+                }
+                .onFailure { e -> emitMessage(e.localizedMessage ?: "Could not update target price.") }
+        }
+    }
+
     fun deleteWatchlistItem(id: String) {
         viewModelScope.launch {
             communityRepository.deleteWatchlistItem(id)
                 .onSuccess { emitMessage("Removed from watchlist.") }
                 .onFailure { e -> emitMessage(e.localizedMessage ?: "Could not remove item.") }
+        }
+    }
+
+    // --- Favorites & Seller Stock Manager ---
+    fun toggleFavoriteShop(shop: ShopDoc) {
+        if (shop.id.isBlank()) return
+        val currentlySaved = shop.id in favoriteShopIds.value
+        viewModelScope.launch {
+            communityRepository.toggleFavoriteShop(shop, currentlySaved)
+                .onSuccess { saved ->
+                    emitMessage(if (saved) "Saved ${shop.shopName} to bookmarks." else "Removed ${shop.shopName} from saved.")
+                }
+                .onFailure { e -> emitMessage(e.localizedMessage ?: "Could not update bookmark.") }
+        }
+    }
+
+    fun toggleFavoriteDeal(deal: ShopListingDoc) {
+        if (deal.id.isBlank()) return
+        val currentlySaved = deal.id in favoriteDealIds.value
+        viewModelScope.launch {
+            communityRepository.toggleFavoriteDeal(deal, currentlySaved)
+                .onSuccess { saved ->
+                    emitMessage(if (saved) "Saved deal to bookmarks." else "Removed deal from saved.")
+                }
+                .onFailure { e -> emitMessage(e.localizedMessage ?: "Could not update bookmark.") }
+        }
+    }
+
+    fun setManagedShopForStock(shopId: String?) {
+        _managedShopId.value = shopId
+    }
+
+    fun markListingSold(shopId: String, listingId: String) {
+        viewModelScope.launch {
+            communityRepository.markListingSold(shopId, listingId)
+                .onSuccess { emitMessage("Listing marked as sold.") }
+                .onFailure { e -> emitMessage(e.localizedMessage ?: "Could not mark item sold.") }
+        }
+    }
+
+    fun deleteSellerListing(shopId: String, listingId: String) {
+        viewModelScope.launch {
+            communityRepository.deleteListing(shopId, listingId)
+                .onSuccess { emitMessage("Listing deleted.") }
+                .onFailure { e -> emitMessage(e.localizedMessage ?: "Could not delete listing.") }
         }
     }
 

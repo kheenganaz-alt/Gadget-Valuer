@@ -106,7 +106,7 @@ fun AdminPortalScreen(viewModel: MainViewModel) {
     val currentEmail = Firebase.auth.currentUser?.email.orEmpty()
     val strictlyAuthorized = isAdmin &&
         Firebase.auth.currentUser?.isEmailVerified == true &&
-        currentEmail.equals(GadgetRepository.ADMIN_EMAIL, ignoreCase = true)
+        GadgetRepository.isAdminEmail(currentEmail)
 
     // Hard client-side access guard (mirrors strict Firestore rules)
     if (!strictlyAuthorized) {
@@ -293,7 +293,7 @@ fun AdminPortalScreen(viewModel: MainViewModel) {
                 }
             }
 
-            // 5 Section Tabs
+            // 6 Section Tabs (including Insights analytics)
             item {
                 Row(
                     modifier = Modifier
@@ -303,6 +303,7 @@ fun AdminPortalScreen(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
+                        "Insights" to 0,
                         "Shops" to pendingCount,
                         "Reports" to openReportsCount,
                         "Spotlight" to pendingListingsCount,
@@ -324,6 +325,24 @@ fun AdminPortalScreen(viewModel: MainViewModel) {
             }
 
             when (portalTab) {
+                "Insights" -> {
+                    item {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            AdminInsightsOverview(
+                                pendingCount = pendingCount,
+                                approvedCount = approvedCount,
+                                rejectedCount = rejectedCount,
+                                suspendedCount = suspendedCount,
+                                openReportsCount = openReportsCount,
+                                pendingListingsCount = pendingListingsCount,
+                                pendingEditsCount = pendingEditsCount,
+                                allShops = allShops,
+                                onJumpToTab = { target -> portalTab = target }
+                            )
+                        }
+                    }
+                }
+
                 "Shops" -> {
                     item {
                         Column(
@@ -887,6 +906,179 @@ private fun PortalShopReviewCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AdminInsightsOverview(
+    pendingCount: Int,
+    approvedCount: Int,
+    rejectedCount: Int,
+    suspendedCount: Int,
+    openReportsCount: Int,
+    pendingListingsCount: Int,
+    pendingEditsCount: Int,
+    allShops: List<ShopDoc>,
+    onJumpToTab: (String) -> Unit
+) {
+    val totalShops = allShops.size.coerceAtLeast(1)
+    val topStates = remember(allShops) {
+        allShops.groupingBy { it.state }.eachCount().entries
+            .sortedByDescending { it.value }
+            .take(5)
+    }
+    val topCategories = remember(allShops) {
+        allShops.flatMap { it.categories }.groupingBy { it }.eachCount().entries
+            .sortedByDescending { it.value }
+            .take(5)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        SectionHeader(
+            title = "Marketplace Insights",
+            subtitle = "Live directory breakdown & moderation queues"
+        )
+
+        // Pending Moderation Queue Quick-Jump Cards
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            QueueJumpCard("Pending Shops", pendingCount, Modifier.weight(1f)) { onJumpToTab("Shops") }
+            QueueJumpCard("Open Reports", openReportsCount, Modifier.weight(1f)) { onJumpToTab("Reports") }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            QueueJumpCard("Spotlight", pendingListingsCount, Modifier.weight(1f)) { onJumpToTab("Spotlight") }
+            QueueJumpCard("Edit Requests", pendingEditsCount, Modifier.weight(1f)) { onJumpToTab("Edits") }
+        }
+
+        // Status Distribution Card
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Shop Status Distribution (${allShops.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                InsightBarRow("Approved", approvedCount, totalShops, TrendRising)
+                InsightBarRow("Pending", pendingCount, totalShops, TrendStable)
+                InsightBarRow("Rejected", rejectedCount, totalShops, TrendFalling)
+                InsightBarRow("Suspended", suspendedCount, totalShops, StatusAmber)
+            }
+        }
+
+        // Top States Card
+        if (topStates.isNotEmpty()) {
+            val maxStateCount = topStates.maxOf { it.value }.coerceAtLeast(1)
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Top Nigerian States", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    topStates.forEach { (state, count) ->
+                        InsightBarRow(state, count, maxStateCount, MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+
+        // Most-Listed Categories Card
+        if (topCategories.isNotEmpty()) {
+            val maxCatCount = topCategories.maxOf { it.value }.coerceAtLeast(1)
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Most-Listed Categories", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    topCategories.forEach { (cat, count) ->
+                        InsightBarRow(cat, count, maxCatCount, BrandPurple)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueJumpCard(
+    label: String,
+    count: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (count > 0) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(
+            1.dp,
+            if (count > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+            .clickable { onClick() }
+            .testTag("queue_jump_${label.lowercase().replace(" ", "_")}")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = count.toString(),
+                fontFamily = JetBrainsMonoFont,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (count > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun InsightBarRow(
+    label: String,
+    value: Int,
+    max: Int,
+    barColor: Color
+) {
+    val fraction = (value.toFloat() / max.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+            Text(value.toString(), fontFamily = JetBrainsMonoFont, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction = if (value > 0) fraction.coerceAtLeast(0.04f) else 0f)
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(barColor)
+            )
         }
     }
 }

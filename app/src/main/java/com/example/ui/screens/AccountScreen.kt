@@ -91,10 +91,21 @@ import com.example.ui.theme.BrandPurple
 import com.example.ui.theme.BrandPurpleDeep
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusAmberSoft
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import com.example.ui.components.formatNaira
+import com.example.ui.theme.JetBrainsMonoFont
+import com.example.ui.theme.TrendRising
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AccountScreen(
     viewModel: MainViewModel,
@@ -113,8 +124,10 @@ fun AccountScreen(
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
     val myShops by viewModel.myShops.collectAsStateWithLifecycle()
+    val sellerListings by viewModel.sellerListings.collectAsStateWithLifecycle()
 
     var listingDialogShop by remember { mutableStateOf<ShopDoc?>(null) }
+    var manageStockShop by remember { mutableStateOf<ShopDoc?>(null) }
     var editDialogShop by remember { mutableStateOf<ShopDoc?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -284,7 +297,7 @@ fun AccountScreen(
                 }
             }
 
-            // Dedicated Admin Portal entry card — visible ONLY to verified Kheenganaz@gmail.com
+            // Dedicated Admin Portal entry card — visible ONLY to verified authorized admin accounts
             if (isAdmin) {
                 item {
                     Card(
@@ -543,33 +556,47 @@ fun AccountScreen(
                             }
 
                             if (shop.status.equals("approved", true)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { listingDialogShop = shop },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("post_stock_item_${shop.id}")
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Default.LocalOffer, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Post Stock", maxLines = 1)
+                                        OutlinedButton(
+                                            onClick = { listingDialogShop = shop },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("post_stock_item_${shop.id}")
+                                        ) {
+                                            Icon(Icons.Default.LocalOffer, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Post Stock", maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { editDialogShop = shop },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("request_edit_${shop.id}")
+                                        ) {
+                                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Request Edit", maxLines = 1)
+                                        }
                                     }
-                                    OutlinedButton(
-                                        onClick = { editDialogShop = shop },
+                                    Button(
+                                        onClick = { manageStockShop = shop },
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
-                                            .weight(1f)
+                                            .fillMaxWidth()
                                             .height(48.dp)
-                                            .testTag("request_edit_${shop.id}")
+                                            .testTag("manage_stock_${shop.id}")
                                     ) {
-                                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Request Edit", maxLines = 1)
+                                        Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Manage Stock")
                                     }
                                 }
                             }
@@ -734,5 +761,134 @@ fun AccountScreen(
                 TextButton(onClick = { editDialogShop = null }) { Text("Cancel") }
             }
         )
+    }
+
+    // Seller Listing Manager Sheet
+    val stockShop = manageStockShop
+    if (stockShop != null) {
+        LaunchedEffect(stockShop.id) {
+            viewModel.setManagedShopForStock(stockShop.id)
+        }
+        DisposableEffect(stockShop.id) {
+            onDispose { viewModel.setManagedShopForStock(null) }
+        }
+        ModalBottomSheet(onDismissRequest = { manageStockShop = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Manage Stock • ${stockShop.shopName}",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Track status, mark approved items as sold, or remove old listings.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (sellerListings.isEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.Inventory2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("No stock items submitted yet for this shop.", style = MaterialTheme.typography.bodySmall)
+                            Button(
+                                onClick = {
+                                    manageStockShop = null
+                                    listingDialogShop = stockShop
+                                },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Post First Item")
+                            }
+                        }
+                    }
+                } else {
+                    sellerListings.forEach { listing ->
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = listing.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatusPill(listing.status)
+                                }
+                                Text(
+                                    text = "${listing.condition} • ${formatNaira(listing.priceNgn)}",
+                                    fontFamily = JetBrainsMonoFont,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (!listing.notes.isNullOrBlank()) {
+                                    Text(
+                                        text = listing.notes,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (listing.status.equals("approved", true)) {
+                                        Button(
+                                            onClick = { viewModel.markListingSold(stockShop.id, listing.id) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("mark_sold_${listing.id}")
+                                        ) {
+                                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Mark Sold")
+                                        }
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.deleteSellerListing(stockShop.id, listing.id) },
+                                        modifier = Modifier.testTag("delete_listing_${listing.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = "Delete listing",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
     }
 }

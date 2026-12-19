@@ -45,7 +45,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -86,13 +94,20 @@ private val NIGERIAN_HUB_SPREADS = listOf(
     HubSpread("Niger (Minna)", 1.02, "Transit & retail markup")
 )
 
+private data class InspectionItem(
+    val id: String,
+    val label: String,
+    val deductionPct: Double
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExpandedDiagnosticsCard(
     brand: String,
     category: String,
     ukMin: Long,
-    ukMax: Long
+    ukMax: Long,
+    deviceName: String = "Gadget"
 ) {
     val context = LocalContext.current
     var imeiInput by remember { mutableStateOf("") }
@@ -106,32 +121,47 @@ fun ExpandedDiagnosticsCard(
         }
     }
 
-    val authenticityChecklist = remember(category) {
+    val inspectionItems = remember(category) {
         when (category.lowercase()) {
             "laptop" -> listOf(
-                "Compare BIOS serial number against underside sticker",
-                "Run full white/black screen test for bright spots or tint",
-                "Confirm battery cycle count & charger wattage match",
-                "Check keyboard backlight, hinge firmness, and all USB/Type-C ports"
+                InspectionItem("serial", "BIOS serial matches underside sticker", 0.08),
+                InspectionItem("screen", "Screen free of bright spots, dead pixels or tint", 0.14),
+                InspectionItem("battery", "Battery cycle count & charger wattage verified", 0.10),
+                InspectionItem("ports", "Keyboard backlight, hinge & all ports work", 0.08)
             )
             "tablet" -> listOf(
-                "Check touch responsiveness across all four corners",
-                "Verify original display brightness & TrueTone/adaptive color",
-                "Confirm iCloud / Google FRP account is signed out completely"
+                InspectionItem("touch", "Touch responsiveness works across all four corners", 0.12),
+                InspectionItem("display", "Original display brightness & adaptive color", 0.10),
+                InspectionItem("lock", "iCloud / Google FRP account signed out completely", 0.25)
             )
             "smartwatch" -> listOf(
-                "Pair cleanly with your own phone before making payment",
-                "Check back glass sensors for cracks or fogging",
-                "Verify serial number matches the strap rail engraving"
+                InspectionItem("pair", "Pairs cleanly with your own phone", 0.15),
+                InspectionItem("sensors", "Back glass sensors free of cracks or fogging", 0.10),
+                InspectionItem("serial", "Serial matches strap rail engraving", 0.08)
             )
             else -> listOf(
-                "Check TrueTone / Auto-Brightness & uniform OLED blacks (spots fake screens)",
-                "Verify SIM-slot / settings IMEI matches body and box (*#06#)",
-                "Confirm camera 0.5x/1x/3x focus and FaceID / Fingerprint unlock",
-                "Ensure iCloud / Google FRP / MDM Lock is removed before paying"
+                InspectionItem("screen", "TrueTone / Auto-Brightness & OLED blacks verified", 0.15),
+                InspectionItem("imei", "SIM-slot / settings IMEI matches body & box (*#06#)", 0.10),
+                InspectionItem("camera", "0.5x / 1x / 3x cameras & FaceID / Fingerprint pass", 0.12),
+                InspectionItem("lock", "iCloud / Google FRP / MDM Lock completely removed", 0.25)
             )
         }
     }
+
+    val passedMap = remember(category) {
+        mutableStateMapOf<String, Boolean>().apply {
+            inspectionItems.forEach { put(it.id, true) }
+        }
+    }
+
+    val totalDeductionPct = inspectionItems
+        .filter { passedMap[it.id] == false }
+        .sumOf { it.deductionPct }
+        .coerceAtMost(0.55)
+    val multiplier = (1.0 - totalDeductionPct).coerceAtLeast(0.45)
+    val offerMin = (ukMin * multiplier).roundToLong().coerceAtLeast(1_000L)
+    val offerMax = (ukMax * multiplier).roundToLong().coerceAtLeast(offerMin)
+    val avgDeductionNgn = (((ukMin + ukMax) / 2.0) * totalDeductionPct).roundToLong()
 
     val warrantyLinks = remember(brand) {
         val lower = brand.lowercase()
@@ -255,7 +285,7 @@ fun ExpandedDiagnosticsCard(
             }
         }
 
-        // Quick Authenticity & Fake-Screen Checklist
+        // Interactive Authenticity Checklist & Fair-Offer Builder
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -265,10 +295,104 @@ fun ExpandedDiagnosticsCard(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Default.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                    Text("Authenticity & Screen Check ($category)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Interactive Inspection & Fair Offer ($category)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
-                authenticityChecklist.forEach { item ->
-                    Text("• $item", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = "Uncheck any issue found during physical inspection to compute a fair-offer range.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                inspectionItems.forEach { item ->
+                    val checked = passedMap[item.id] ?: true
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clickable { passedMap[item.id] = !checked }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { passedMap[item.id] = it },
+                            modifier = Modifier.testTag("inspect_check_${item.id}")
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (checked) FontWeight.Normal else FontWeight.SemiBold,
+                                color = if (checked) MaterialTheme.colorScheme.onSurface else TrendFalling
+                            )
+                            if (!checked) {
+                                val pct = (item.deductionPct * 100).toInt()
+                                Text(
+                                    text = "Issue noted: -$pct% fair-value deduction",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TrendFalling
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (totalDeductionPct == 0.0) "Suggested Offer (All Checks Passed)" else "Adjusted Fair Offer (-${(totalDeductionPct * 100).toInt()}%)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = formatNairaRange(offerMin, offerMax),
+                            fontFamily = JetBrainsMonoFont,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (avgDeductionNgn > 0L) {
+                            Text(
+                                text = "Estimated deduction: ~${formatNaira(avgDeductionNgn)} off baseline midpoint",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        val failedNotes = inspectionItems
+                            .filter { passedMap[it.id] == false }
+                            .joinToString("\n") { "• ${it.label} (-${(it.deductionPct * 100).toInt()}%)" }
+                        val message = buildString {
+                            append("Hi! Based on current Nigerian market value for *$deviceName* (UK Used baseline: ${formatNairaRange(ukMin, ukMax)}), ")
+                            if (failedNotes.isBlank()) {
+                                append("all quick checks passed.\n")
+                            } else {
+                                append("I noted these items during inspection:\n$failedNotes\n")
+                            }
+                            append("My fair offer range is *${formatNairaRange(offerMin, offerMax)}*.\n")
+                            append("Let me know if this works for you — valued with Gadget Valuer NG.")
+                        }
+                        shareText(context, message, "Send Fair Offer")
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("send_fair_offer_button")
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Send Fair Offer (WhatsApp / Share)")
                 }
             }
         }

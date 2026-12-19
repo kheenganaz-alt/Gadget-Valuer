@@ -30,11 +30,11 @@ class GadgetCommunityRepository(
 
     fun isVerifiedAdmin(): Boolean {
         val user = auth.currentUser ?: return false
-        return user.isEmailVerified && user.email.equals(GadgetRepository.ADMIN_EMAIL, ignoreCase = true)
+        return user.isEmailVerified && GadgetRepository.isAdminEmail(user.email)
     }
 
     private fun checkAdmin() {
-        check(isVerifiedAdmin()) { "Only the verified admin account (${GadgetRepository.ADMIN_EMAIL}) can perform this action." }
+        check(isVerifiedAdmin()) { "Only authorized admin accounts can perform this action." }
     }
 
     // --- 1. WATCHLIST & PRICE HISTORY ---
@@ -112,6 +112,25 @@ class GadgetCommunityRepository(
         }
     }
 
+    suspend fun updateWatchlistTargetPrice(watchId: String, targetPriceNgn: Long?): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            val cleanValue: Any = targetPriceNgn?.coerceIn(0L, 100_000_000L) ?: FieldValue.delete()
+            db.collection("users").document(uid).collection("watchlist").document(watchId).update(
+                mapOf(
+                    "targetPriceNgn" to cleanValue,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/${auth.currentUser?.uid}/watchlist/$watchId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteWatchlistItem(watchId: String): Result<Unit> {
         return try {
             val uid = requireUid()
@@ -121,6 +140,103 @@ class GadgetCommunityRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/watchlist/$watchId")
+            Result.failure(e)
+        }
+    }
+
+    // --- 1B. FAVORITE SHOPS & DEALS ---
+
+    fun observeFavoriteShops(uid: String): Flow<List<FavoriteShopDoc>> = flow {
+        require(uid.isNotBlank())
+        val path = "users/$uid/favoriteShops"
+        emitAll(
+            db.collection("users").document(uid).collection("favoriteShops")
+                .orderBy("savedAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        FavoriteShopDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    rethrowOrLog(error, OperationType.LIST, path, uid)
+                }
+        )
+    }
+
+    suspend fun toggleFavoriteShop(shop: ShopDoc, currentlySaved: Boolean): Result<Boolean> {
+        return try {
+            val uid = requireUid()
+            val ref = db.collection("users").document(uid).collection("favoriteShops").document(shop.id)
+            if (currentlySaved) {
+                ref.delete().await()
+                Result.success(false)
+            } else {
+                ref.set(
+                    mapOf(
+                        "shopId" to shop.id,
+                        "shopName" to shop.shopName.take(120),
+                        "state" to shop.state.take(50),
+                        "city" to shop.city.take(80),
+                        "savedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/favoriteShops/${shop.id}")
+            Result.failure(e)
+        }
+    }
+
+    fun observeFavoriteDeals(uid: String): Flow<List<FavoriteDealDoc>> = flow {
+        require(uid.isNotBlank())
+        val path = "users/$uid/favoriteDeals"
+        emitAll(
+            db.collection("users").document(uid).collection("favoriteDeals")
+                .orderBy("savedAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        FavoriteDealDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    rethrowOrLog(error, OperationType.LIST, path, uid)
+                }
+        )
+    }
+
+    suspend fun toggleFavoriteDeal(deal: ShopListingDoc, currentlySaved: Boolean): Result<Boolean> {
+        return try {
+            val uid = requireUid()
+            val ref = db.collection("users").document(uid).collection("favoriteDeals").document(deal.id)
+            if (currentlySaved) {
+                ref.delete().await()
+                Result.success(false)
+            } else {
+                val safeCondition = if (deal.condition in listOf("UK Used", "Fairly Used", "Brand new")) deal.condition else "UK Used"
+                ref.set(
+                    mapOf(
+                        "listingId" to deal.id,
+                        "shopId" to deal.shopId.take(128),
+                        "shopName" to deal.shopName.take(120),
+                        "title" to deal.title.take(120),
+                        "condition" to safeCondition,
+                        "priceNgn" to deal.priceNgn.coerceIn(1_000L, 100_000_000L),
+                        "savedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/favoriteDeals/${deal.id}")
             Result.failure(e)
         }
     }
@@ -221,8 +337,11 @@ class GadgetCommunityRepository(
         try {
             if (!isVerifiedAdmin()) return
             val ref = db.collection("auditLogs").document()
+            val actorEmail = auth.currentUser?.email?.trim()?.lowercase()
+                ?.takeIf { GadgetRepository.isAdminEmail(it) }
+                ?: GadgetRepository.ADMIN_EMAIL
             val payload = mapOf<String, Any?>(
-                "adminEmail" to GadgetRepository.ADMIN_EMAIL,
+                "adminEmail" to actorEmail,
                 "action" to action.trim().take(60),
                 "targetType" to targetType.trim().take(40),
                 "targetId" to targetId.trim().take(128),
@@ -300,6 +419,29 @@ class GadgetCommunityRepository(
                 }
                 .catch { error ->
                     rethrowOrLog(error, OperationType.LIST, path, uid)
+                }
+        )
+    }
+
+    /** Computes live (averageRating, reviewCount) per shopId via read-only collectionGroup("reviews"). */
+    fun observeAllReviewStats(uid: String): Flow<Map<String, Pair<Double, Int>>> = flow {
+        require(uid.isNotBlank())
+        emitAll(
+            db.collectionGroup("reviews")
+                .snapshots()
+                .map { snap ->
+                    val grouped = mutableMapOf<String, MutableList<Int>>()
+                    snap.documents.forEach { doc ->
+                        val shopId = doc.reference.parent.parent?.id ?: return@forEach
+                        val rating = (doc.getLong("rating") ?: return@forEach).toInt().coerceIn(1, 5)
+                        grouped.getOrPut(shopId) { mutableListOf() }.add(rating)
+                    }
+                    grouped.mapValues { (_, ratings) ->
+                        ratings.average() to ratings.size
+                    }
+                }
+                .catch { error ->
+                    rethrowOrLog(error, OperationType.LIST, "reviews(group)", uid)
                 }
         )
     }
@@ -436,6 +578,75 @@ class GadgetCommunityRepository(
                     rethrowOrLog(error, OperationType.LIST, "shops/$shopId/listings", uid)
                 }
         )
+    }
+
+    fun observeAllApprovedListingsForFeed(uid: String): Flow<List<ShopListingDoc>> = flow {
+        require(uid.isNotBlank())
+        emitAll(
+            db.collectionGroup("listings")
+                .whereEqualTo("status", "approved")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        ShopListingDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    rethrowOrLog(error, OperationType.LIST, "listings(approved)", uid)
+                }
+        )
+    }
+
+    fun observeMyShopListings(shopId: String, ownerUid: String): Flow<List<ShopListingDoc>> = flow {
+        require(shopId.isNotBlank() && ownerUid.isNotBlank())
+        emitAll(
+            db.collection("shops").document(shopId).collection("listings")
+                .whereEqualTo("ownerUid", ownerUid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        ShopListingDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    rethrowOrLog(error, OperationType.LIST, "shops/$shopId/listings(mine)", ownerUid)
+                }
+        )
+    }
+
+    suspend fun markListingSold(shopId: String, listingId: String): Result<Unit> {
+        return try {
+            requireUid()
+            db.collection("shops").document(shopId).collection("listings").document(listingId)
+                .update(
+                    mapOf(
+                        "status" to "sold",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "shops/$shopId/listings/$listingId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteListing(shopId: String, listingId: String): Result<Unit> {
+        return try {
+            requireUid()
+            db.collection("shops").document(shopId).collection("listings").document(listingId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "shops/$shopId/listings/$listingId")
+            Result.failure(e)
+        }
     }
 
     fun observeAllListingsForAdmin(uid: String): Flow<List<ShopListingDoc>> = flow {

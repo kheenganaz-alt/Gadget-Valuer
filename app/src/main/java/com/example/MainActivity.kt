@@ -98,6 +98,19 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
+                        androidx.compose.runtime.LaunchedEffect(vm, isAlertsEnabled) {
+                            vm.targetHitEvents.collect { (gadgetName, midpoint) ->
+                                if (isAlertsEnabled) {
+                                    postLocalAlertNotification(
+                                        context = applicationContext,
+                                        title = "Target Price Hit: $gadgetName",
+                                        message = "Estimated UK Used midpoint dropped to ${com.example.ui.components.formatNaira(midpoint)}.",
+                                        notificationId = ("target_$gadgetName").hashCode()
+                                    )
+                                }
+                            }
+                        }
+
                         MainAppShell(
                             viewModel = vm,
                             isDarkMode = isDarkMode,

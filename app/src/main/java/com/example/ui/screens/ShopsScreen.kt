@@ -92,6 +92,10 @@ import com.example.ui.components.rememberDecodedBitmap
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.WhatsAppGreen
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.LocalShipping
+import com.example.data.ShopListingDoc
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
@@ -110,19 +114,64 @@ fun ShopsScreen(viewModel: MainViewModel) {
     val selectedState by viewModel.selectedState.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedShopCategory.collectAsStateWithLifecycle()
     val shops by viewModel.approvedShopsByState.collectAsStateWithLifecycle()
+    val allApprovedShops by viewModel.allApprovedShops.collectAsStateWithLifecycle()
+    val allDeals by viewModel.allApprovedDeals.collectAsStateWithLifecycle()
+    val reviewStats by viewModel.shopReviewStats.collectAsStateWithLifecycle()
+    val favoriteShops by viewModel.favoriteShops.collectAsStateWithLifecycle()
+    val favoriteShopIds by viewModel.favoriteShopIds.collectAsStateWithLifecycle()
+    val favoriteDeals by viewModel.favoriteDeals.collectAsStateWithLifecycle()
+    val favoriteDealIds by viewModel.favoriteDealIds.collectAsStateWithLifecycle()
     val activeReviews by viewModel.activeShopReviews.collectAsStateWithLifecycle()
     val activeListings by viewModel.activeShopListings.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
     val currentUid = Firebase.auth.currentUser?.uid.orEmpty()
+
+    var activeSection by remember { mutableStateOf("directory") } // "directory", "deals", "saved"
+    var directorySearch by remember { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf("Top Rated") } // "Top Rated", "Most Reviewed", "Name"
+    var deliveryOnly by remember { mutableStateOf(false) }
 
     var showStateSheet by remember { mutableStateOf(false) }
     var stateSearch by remember { mutableStateOf("") }
     var selectedShopDetail by remember { mutableStateOf<ShopDoc?>(null) }
     var reportTarget by remember { mutableStateOf<ShopDoc?>(null) }
 
-    val filteredShops = remember(shops, selectedCategory) {
-        if (selectedCategory == "All") shops
-        else shops.filter { shop -> shop.categories.any { it.equals(selectedCategory, ignoreCase = true) } }
+    val approvedShopsMap = remember(allApprovedShops) {
+        allApprovedShops.associateBy { it.id }
+    }
+
+    val filteredShops = remember(shops, selectedCategory, directorySearch, sortMode, deliveryOnly, reviewStats) {
+        val q = directorySearch.trim()
+        val base = shops.filter { shop ->
+            val catOk = selectedCategory == "All" || shop.categories.any { it.equals(selectedCategory, ignoreCase = true) }
+            val delOk = !deliveryOnly || shop.deliveryAvailable
+            val qOk = q.isBlank() ||
+                shop.shopName.contains(q, ignoreCase = true) ||
+                shop.city.contains(q, ignoreCase = true) ||
+                shop.address.contains(q, ignoreCase = true)
+            catOk && delOk && qOk
+        }
+        when (sortMode) {
+            "Most Reviewed" -> base.sortedWith(
+                compareByDescending<ShopDoc> { reviewStats[it.id]?.second ?: 0 }
+                    .thenByDescending { reviewStats[it.id]?.first ?: 0.0 }
+                    .thenBy { it.shopName.lowercase() }
+            )
+            "Name" -> base.sortedBy { it.shopName.lowercase() }
+            else -> base.sortedWith(
+                compareByDescending<ShopDoc> { reviewStats[it.id]?.first ?: 0.0 }
+                    .thenByDescending { reviewStats[it.id]?.second ?: 0 }
+                    .thenBy { it.shopName.lowercase() }
+            )
+        }
+    }
+
+    val filteredDeals = remember(allDeals, directorySearch) {
+        val q = directorySearch.trim()
+        if (q.isBlank()) allDeals
+        else allDeals.filter { d ->
+            d.title.contains(q, ignoreCase = true) || d.shopName.contains(q, ignoreCase = true)
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -167,155 +216,372 @@ fun ShopsScreen(viewModel: MainViewModel) {
                 }
             }
 
-            // State Picker Button (All 36 states + FCT)
-            item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showStateSheet = true }
-                        .testTag("state_picker_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.LocationOn,
-                                contentDescription = "Selected state",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Column {
-                                Text(
-                                    text = "Operating State",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = selectedState,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = Icons.Default.ArrowDropDown,
-                            contentDescription = "Choose state",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-
-            // Quick state chips
+            // Segmented Toggle: Directory | Deals | Saved
             item {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    NigerianStates.POPULAR_QUICK_CHIPS.forEach { stateName ->
+                    listOf(
+                        "directory" to "Directory",
+                        "deals" to "Deals (${allDeals.size})",
+                        "saved" to "Saved (${favoriteShops.size + favoriteDeals.size})"
+                    ).forEach { (key, label) ->
                         FilterChip(
-                            selected = selectedState == stateName,
-                            onClick = { viewModel.selectState(stateName) },
-                            label = { Text(stateName) },
+                            selected = activeSection == key,
+                            onClick = { activeSection = key },
+                            label = { Text(label, maxLines = 1) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 selectedLabelColor = MaterialTheme.colorScheme.primary
-                            )
-                        )
-                    }
-                }
-            }
-
-            // Category filter chips
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    (listOf("All") + NigerianStates.SHOP_CATEGORIES).forEach { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { viewModel.selectShopCategory(cat) },
-                            label = { Text(cat) }
-                        )
-                    }
-                }
-            }
-
-            if (filteredShops.isEmpty()) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
+                            ),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("shops_tab_$key")
+                        )
+                    }
+                }
+            }
+
+            if (activeSection == "directory") {
+                // State Picker Button (All 36 states + FCT)
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showStateSheet = true }
+                            .testTag("state_picker_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Storefront,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(28.dp)
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = "Selected state",
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
+                                Column {
+                                    Text(
+                                        text = "Operating State",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = selectedState,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
-                            Text(
-                                text = "No registered shops available in this state yet. Registered sellers can apply to be listed.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = "Choose state",
+                                tint = MaterialTheme.colorScheme.primary
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Button(
-                                onClick = { viewModel.navigateTo(AppRoutes.SHOP_REGISTER) },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("empty_state_apply_shop_button")
-                            ) {
-                                Text("Apply to List Your Shop")
-                            }
                         }
                     }
                 }
-            } else {
-                items(filteredShops, key = { it.id }) { shop ->
-                    ApprovedShopCard(
-                        shop = shop,
-                        onCall = { dialPhone(context, shop.phone) },
-                        onWhatsApp = {
-                            openWhatsApp(
-                                context,
-                                shop.whatsapp.ifBlank { shop.phone },
-                                "Hello ${shop.shopName}, I found your shop on Gadget Valuer NG."
-                            )
-                        },
-                        onView = { selectedShopDetail = shop }
+
+                // Live Keyword Search
+                item {
+                    OutlinedTextField(
+                        value = directorySearch,
+                        onValueChange = { directorySearch = it },
+                        placeholder = { Text("Search shop name, area or address...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("shops_search_input")
                     )
+                }
+
+                // Quick state chips
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        NigerianStates.POPULAR_QUICK_CHIPS.forEach { stateName ->
+                            FilterChip(
+                                selected = selectedState == stateName,
+                                onClick = { viewModel.selectState(stateName) },
+                                label = { Text(stateName) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Sort & Delivery Available chips
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = deliveryOnly,
+                            onClick = { deliveryOnly = !deliveryOnly },
+                            leadingIcon = { Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Delivery Available") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier.testTag("filter_delivery_available")
+                        )
+                        listOf("Top Rated", "Most Reviewed", "Name").forEach { mode ->
+                            FilterChip(
+                                selected = sortMode == mode,
+                                onClick = { sortMode = mode },
+                                label = { Text("Sort: $mode") },
+                                modifier = Modifier.testTag("sort_${mode.lowercase().replace(" ", "_")}")
+                            )
+                        }
+                    }
+                }
+
+                // Category filter chips
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        (listOf("All") + NigerianStates.SHOP_CATEGORIES).forEach { cat ->
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = { viewModel.selectShopCategory(cat) },
+                                label = { Text(cat) }
+                            )
+                        }
+                    }
+                }
+
+                if (filteredShops.isEmpty()) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Storefront,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (deliveryOnly || directorySearch.isNotBlank() || selectedCategory != "All") {
+                                        "No shops match your current filters in $selectedState."
+                                    } else {
+                                        "No registered shops available in this state yet. Registered sellers can apply to be listed."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Button(
+                                    onClick = { viewModel.navigateTo(AppRoutes.SHOP_REGISTER) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("empty_state_apply_shop_button")
+                                ) {
+                                    Text("Apply to List Your Shop")
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    items(filteredShops, key = { it.id }) { shop ->
+                        val stats = reviewStats[shop.id]
+                        ApprovedShopCard(
+                            shop = shop,
+                            avgRating = stats?.first,
+                            reviewCount = stats?.second ?: 0,
+                            isSaved = shop.id in favoriteShopIds,
+                            onToggleSave = { viewModel.toggleFavoriteShop(shop) },
+                            onCall = { dialPhone(context, shop.phone) },
+                            onWhatsApp = {
+                                openWhatsApp(
+                                    context,
+                                    shop.whatsapp.ifBlank { shop.phone },
+                                    "Hello ${shop.shopName}, I found your shop on Gadget Valuer NG."
+                                )
+                            },
+                            onView = { selectedShopDetail = shop }
+                        )
+                    }
+                }
+            } else if (activeSection == "deals") {
+                item {
+                    OutlinedTextField(
+                        value = directorySearch,
+                        onValueChange = { directorySearch = it },
+                        placeholder = { Text("Search deals or shop name...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (filteredDeals.isEmpty()) {
+                    item {
+                        EmptyAdminLikeShopCard(
+                            icon = Icons.Default.LocalOffer,
+                            text = "No approved featured deals live yet. Verified shops can submit stock items from Account."
+                        )
+                    }
+                } else {
+                    items(filteredDeals, key = { "${it.shopId}_${it.id}" }) { deal ->
+                        DealFeedCard(
+                            deal = deal,
+                            isSaved = deal.id in favoriteDealIds,
+                            onToggleSave = { viewModel.toggleFavoriteDeal(deal) },
+                            onOpenShop = {
+                                approvedShopsMap[deal.shopId]?.let { selectedShopDetail = it }
+                                    ?: viewModel.emitMessage("Shop profile is loading or unavailable.")
+                            }
+                        )
+                    }
+                }
+            } else {
+                // Saved Bookmarks Section
+                if (favoriteShops.isEmpty() && favoriteDeals.isEmpty()) {
+                    item {
+                        EmptyAdminLikeShopCard(
+                            icon = Icons.Default.BookmarkBorder,
+                            text = "Tap the bookmark icon on any shop or deal to save it here for quick access."
+                        )
+                    }
+                } else {
+                    if (favoriteShops.isNotEmpty()) {
+                        item {
+                            Text("Saved Shops (${favoriteShops.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                        items(favoriteShops, key = { "fav_shop_${it.shopId}" }) { fav ->
+                            val liveShop = approvedShopsMap[fav.shopId]
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        liveShop?.let { selectedShopDetail = it }
+                                            ?: viewModel.emitMessage("Shop is currently unavailable.")
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(fav.shopName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text("${fav.city}, ${fav.state}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            viewModel.toggleFavoriteShop(
+                                                liveShop ?: ShopDoc(id = fav.shopId, shopName = fav.shopName, state = fav.state, city = fav.city)
+                                            )
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Bookmark, contentDescription = "Remove bookmark", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (favoriteDeals.isNotEmpty()) {
+                        item {
+                            Text("Saved Deals (${favoriteDeals.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                        items(favoriteDeals, key = { "fav_deal_${it.listingId}" }) { fav ->
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        approvedShopsMap[fav.shopId]?.let { selectedShopDetail = it }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(fav.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text("${fav.shopName} • ${fav.condition}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            text = formatNaira(fav.priceNgn),
+                                            fontFamily = JetBrainsMonoFont,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            viewModel.toggleFavoriteDeal(
+                                                ShopListingDoc(
+                                                    id = fav.listingId,
+                                                    shopId = fav.shopId,
+                                                    shopName = fav.shopName,
+                                                    title = fav.title,
+                                                    condition = fav.condition,
+                                                    priceNgn = fav.priceNgn
+                                                )
+                                            )
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Bookmark, contentDescription = "Remove saved deal", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -467,6 +733,17 @@ fun ShopsScreen(viewModel: MainViewModel) {
                                 }
                             }
                         }
+                    }
+                    val detailSaved = shopToShow.id in favoriteShopIds
+                    IconButton(
+                        onClick = { viewModel.toggleFavoriteShop(shopToShow) },
+                        modifier = Modifier.testTag("detail_bookmark_shop_${shopToShow.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (detailSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            contentDescription = if (detailSaved) "Remove bookmark" else "Save shop",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
 
@@ -789,10 +1066,103 @@ fun ShopsScreen(viewModel: MainViewModel) {
     }
 }
 
+@Composable
+private fun EmptyAdminLikeShopCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun DealFeedCard(
+    deal: ShopListingDoc,
+    isSaved: Boolean,
+    onToggleSave: () -> Unit,
+    onOpenShop: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpenShop() }
+            .testTag("deal_card_${deal.id}")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(deal.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(deal.shopName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(
+                    onClick = onToggleSave,
+                    modifier = Modifier.testTag("bookmark_deal_${deal.id}")
+                ) {
+                    Icon(
+                        imageVector = if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        contentDescription = if (isSaved) "Remove saved deal" else "Save deal",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = formatNaira(deal.priceNgn),
+                    fontFamily = JetBrainsMonoFont,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(999.dp)) {
+                    Text(
+                        text = deal.condition,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            if (!deal.notes.isNullOrBlank()) {
+                Text(deal.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ApprovedShopCard(
     shop: ShopDoc,
+    avgRating: Double?,
+    reviewCount: Int,
+    isSaved: Boolean,
+    onToggleSave: () -> Unit,
     onCall: () -> Unit,
     onWhatsApp: () -> Unit,
     onView: () -> Unit
@@ -847,7 +1217,46 @@ private fun ApprovedShopCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    VerifiedShopBadge(verified = shop.verified)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VerifiedShopBadge(verified = shop.verified)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Star, contentDescription = null, tint = StatusAmber, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text(
+                                text = if (reviewCount > 0 && avgRating != null) String.format("%.1f (%d)", avgRating, reviewCount) else "No reviews",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = onToggleSave,
+                    modifier = Modifier.testTag("bookmark_shop_${shop.id}")
+                ) {
+                    Icon(
+                        imageVector = if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        contentDescription = if (isSaved) "Remove bookmark" else "Save shop",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            if (shop.deliveryAvailable) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Default.LocalShipping, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = "Delivery available",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
 

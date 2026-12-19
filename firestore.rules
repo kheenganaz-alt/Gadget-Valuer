@@ -30,12 +30,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    // Admin portal is strictly restricted to the single verified admin email
+    // Admin portal is strictly restricted to the authorized verified admin emails
     function isAdmin() {
       return isSignedIn() &&
         request.auth.token.email != null &&
         request.auth.token.email_verified == true &&
-        request.auth.token.email.lower() == 'kheenganaz@gmail.com';
+        request.auth.token.email.lower() in ['kheenganaz@gmail.com', 'kheenganaz05@gmail.com'];
     }
 
     function isValidTimestamp(ts) {
@@ -126,6 +126,7 @@ service cloud.firestore {
              data.marketTrend in ['rising', 'stable', 'falling'] &&
              isValidStringList(data.pricePoints, 30) &&
              isValidOptionalString(data, 'targetPriceNote', 200) &&
+             (!('targetPriceNgn' in data) || data.targetPriceNgn == null || (data.targetPriceNgn is int && data.targetPriceNgn >= 0 && data.targetPriceNgn <= 100000000)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -148,6 +149,8 @@ service cloud.firestore {
              data.status in ['pending', 'approved', 'rejected', 'suspended'] &&
              data.verified is bool &&
              (data.rating is int || data.rating is float) && data.rating >= 0 && data.rating <= 5 &&
+             (!('deliveryAvailable' in data) || data.deliveryAvailable is bool) &&
+             isValidOptionalString(data, 'openingHours', 100) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -162,7 +165,8 @@ service cloud.firestore {
     }
 
     function isValidAuditLog(data) {
-      return data.adminEmail is string && data.adminEmail.lower() == 'kheenganaz@gmail.com' &&
+      return data.adminEmail is string &&
+             data.adminEmail.lower() in ['kheenganaz@gmail.com', 'kheenganaz05@gmail.com'] &&
              data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
              data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 40 &&
              data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
@@ -200,7 +204,7 @@ service cloud.firestore {
              data.condition in ['UK Used', 'Fairly Used', 'Brand new'] &&
              data.priceNgn is int && data.priceNgn >= 1000 && data.priceNgn <= 100000000 &&
              isValidOptionalString(data, 'notes', 300) &&
-             data.status in ['pending', 'approved', 'rejected'] &&
+             data.status in ['pending', 'approved', 'rejected', 'sold'] &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -228,9 +232,27 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function isValidFavoriteShop(data, shopId) {
+      return data.shopId is string && data.shopId == shopId &&
+             data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120 &&
+             data.state is string && data.state.size() >= 2 && data.state.size() <= 50 &&
+             data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+             isValidTimestamp(data.savedAt);
+    }
+
+    function isValidFavoriteDeal(data, dealId) {
+      return data.listingId is string && data.listingId == dealId &&
+             data.shopId is string && data.shopId.size() >= 1 && data.shopId.size() <= 128 &&
+             data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.condition in ['UK Used', 'Fairly Used', 'Brand new'] &&
+             data.priceNgn is int && data.priceNgn >= 1000 && data.priceNgn <= 100000000 &&
+             isValidTimestamp(data.savedAt);
+    }
+
     // --- COLLECTION RULES ---
 
-    // Legacy /admins collection is disabled — only verified kheenganaz@gmail.com is admin
+    // Legacy /admins collection is disabled — only verified authorized admin emails are admin
     match /admins/{adminUid} {
       allow read, write: if false;
     }
@@ -364,7 +386,8 @@ service cloud.firestore {
                          incoming().keys().hasOnly([
                            'gadgetName', 'brand', 'category',
                            'latestUkMin', 'latestUkMax', 'latestFairlyMin', 'latestFairlyMax',
-                           'marketTrend', 'pricePoints', 'targetPriceNote', 'createdAt', 'updatedAt'
+                           'marketTrend', 'pricePoints', 'targetPriceNote', 'targetPriceNgn',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          isValidWatchlistItem(incoming());
 
@@ -375,10 +398,36 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'latestUkMin', 'latestUkMax', 'latestFairlyMin', 'latestFairlyMax',
-                           'marketTrend', 'pricePoints', 'targetPriceNote', 'updatedAt'
+                           'marketTrend', 'pricePoints', 'targetPriceNote', 'targetPriceNgn', 'updatedAt'
                          ]);
 
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(watchId);
+      }
+
+      // Saved Favorite Shops (strict owner isolation)
+      match /favoriteShops/{shopId} {
+        allow get, list: if isOwner(userId) && isValidId(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(shopId) &&
+                         incoming().keys().hasAll(['shopId', 'shopName', 'state', 'city', 'savedAt']) &&
+                         incoming().keys().hasOnly(['shopId', 'shopName', 'state', 'city', 'savedAt']) &&
+                         isValidFavoriteShop(incoming(), shopId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(shopId);
+      }
+
+      // Saved Favorite Deals (strict owner isolation)
+      match /favoriteDeals/{dealId} {
+        allow get, list: if isOwner(userId) && isValidId(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(dealId) &&
+                         incoming().keys().hasAll(['listingId', 'shopId', 'shopName', 'title', 'condition', 'priceNgn', 'savedAt']) &&
+                         incoming().keys().hasOnly(['listingId', 'shopId', 'shopName', 'title', 'condition', 'priceNgn', 'savedAt']) &&
+                         isValidFavoriteDeal(incoming(), dealId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(dealId);
       }
 
       // Cloud Notifications (admin sends status alerts; owner reads/marks read/deletes)
@@ -424,7 +473,7 @@ service cloud.firestore {
                          'ownerUid', 'shopName', 'ownerName', 'phone', 'whatsapp',
                          'state', 'city', 'address', 'categories', 'description',
                          'logoBase64', 'adminNote', 'hasVerificationDoc', 'status', 'verified',
-                         'rating', 'createdAt', 'updatedAt'
+                         'rating', 'deliveryAvailable', 'openingHours', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().ownerUid == request.auth.uid &&
                        isValidShop(incoming()) && (
@@ -441,7 +490,7 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'status', 'verified', 'state', 'city', 'address',
                              'phone', 'whatsapp', 'description', 'categories',
-                             'adminNote', 'rating', 'updatedAt'
+                             'adminNote', 'rating', 'deliveryAvailable', 'openingHours', 'updatedAt'
                            ])) ||
                          (existing().ownerUid == request.auth.uid &&
                            existing().status == 'pending' &&
@@ -450,7 +499,7 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'shopName', 'ownerName', 'phone', 'whatsapp', 'state',
                              'city', 'address', 'categories', 'description', 'logoBase64',
-                             'hasVerificationDoc', 'updatedAt'
+                             'hasVerificationDoc', 'deliveryAvailable', 'openingHours', 'updatedAt'
                            ]))
                        );
 
@@ -533,11 +582,19 @@ service cloud.firestore {
                          incoming().keys().hasAll(['shopId', 'shopName', 'ownerUid', 'title', 'condition', 'priceNgn', 'status', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['shopId', 'shopName', 'ownerUid', 'title', 'condition', 'priceNgn', 'notes', 'status', 'createdAt', 'updatedAt']) &&
                          isValidShopListing(incoming());
-        allow update: if isAdmin() &&
+        allow update: if isSignedIn() &&
                          isValidId(shopId) &&
                          isValidId(listingId) &&
                          isValidShopListing(incoming()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+                         incoming().shopId == existing().shopId &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && (
+                           isAdmin() ||
+                           (existing().ownerUid == request.auth.uid &&
+                            existing().status == 'approved' &&
+                            incoming().status == 'sold')
+                         );
         allow delete: if isSignedIn() && isValidId(shopId) && isValidId(listingId) && (
           existing().ownerUid == request.auth.uid || isAdmin()
         );
@@ -569,9 +626,12 @@ service cloud.firestore {
       }
     }
 
-    // Collection-group read rules strictly for Admin Portal queues
+    // Collection-group read rules for approved Deals feed, review summaries & Admin queues
     match /{path=**}/listings/{listingId} {
-      allow list: if isAdmin();
+      allow list: if isSignedIn() && (existing().status == 'approved' || isAdmin());
+    }
+    match /{path=**}/reviews/{reviewId} {
+      allow list: if isSignedIn();
     }
     match /{path=**}/editRequests/{reqId} {
       allow list: if isAdmin();

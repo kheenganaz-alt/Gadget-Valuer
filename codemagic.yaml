@@ -16,6 +16,17 @@ workflows:
             echo "Decoding debug.keystore.base64 to debug.keystore..."
             base64 --decode debug.keystore.base64 > debug.keystore 2>/dev/null || base64 -d debug.keystore.base64 > debug.keystore 2>/dev/null || base64 -D -i debug.keystore.base64 -o debug.keystore 2>/dev/null || openssl enc -d -base64 -in debug.keystore.base64 -out debug.keystore
           fi
+          if [ ! -f "app/google-services.json" ]; then
+            if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+              echo "Decoding GOOGLE_SERVICES_JSON_BASE64 to app/google-services.json..."
+              mkdir -p app
+              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | (base64 --decode 2>/dev/null || base64 -d 2>/dev/null || base64 -D 2>/dev/null || openssl enc -d -base64 -A) > app/google-services.json
+            else
+              echo "ERROR: app/google-services.json is missing from this repository clone."
+              echo "Push/sync app/google-services.json from AI Studio to GitHub, or set GOOGLE_SERVICES_JSON_BASE64 in Codemagic."
+              exit 1
+            fi
+          fi
       - name: Build Application
         script: |
           echo "Building debug APK..."

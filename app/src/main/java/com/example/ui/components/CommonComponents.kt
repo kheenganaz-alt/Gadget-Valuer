@@ -361,6 +361,7 @@ fun StatusPill(status: String) {
         "resolved" -> Triple(TrendRisingSoft, TrendRising, "Resolved")
         "dismissed" -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "Dismissed")
         "open" -> Triple(TrendFallingSoft, TrendFalling, "Open")
+        "sold" -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "Sold")
         else -> Triple(TrendStableSoft, TrendStable, "Pending")
     }
     Box(

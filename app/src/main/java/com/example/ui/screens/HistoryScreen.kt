@@ -76,12 +76,21 @@ import com.example.data.GadgetScanDoc
 import com.example.data.WatchlistItemDoc
 import com.example.ui.AppRoutes
 import com.example.ui.MainViewModel
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.ui.components.ConfidenceBadge
 import com.example.ui.components.ExpandedDiagnosticsCard
 import com.example.ui.components.MarketTrendBadge
 import com.example.ui.components.PriceCard
 import com.example.ui.components.PriceTrendLineChart
+import com.example.ui.components.csvEscape
+import com.example.ui.components.exportCsvReport
 import com.example.ui.components.exportValuationCardImage
+import com.example.ui.components.formatNaira
 import com.example.ui.components.formatNairaRange
 import com.example.ui.components.formatTimestampDate
 import com.example.ui.components.rememberDecodedBitmap
@@ -89,15 +98,32 @@ import com.example.ui.components.shareText
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.TrendRising
+import com.example.ui.theme.TrendRisingSoft
 import com.example.ui.theme.WhatsAppGreen
 
 @Composable
 fun HistoryScreen(viewModel: MainViewModel) {
+    val context = LocalContext.current
     val scans by viewModel.scansHistory.collectAsStateWithLifecycle()
     val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
     val refreshingWatchId by viewModel.isRefreshingWatchId.collectAsStateWithLifecycle()
     var activeTab by remember { mutableStateOf("scans") }
     var showClearDialog by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("All") }
+    var targetEditItem by remember { mutableStateOf<WatchlistItemDoc?>(null) }
+
+    val filteredScans = remember(scans, searchQuery, selectedCategory) {
+        val q = searchQuery.trim()
+        scans.filter { s ->
+            val catOk = selectedCategory == "All" || s.category.equals(selectedCategory, ignoreCase = true)
+            val queryOk = q.isBlank() ||
+                s.gadgetName.contains(q, ignoreCase = true) ||
+                s.brand.contains(q, ignoreCase = true) ||
+                s.model.contains(q, ignoreCase = true)
+            catOk && queryOk
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -122,7 +148,7 @@ fun HistoryScreen(viewModel: MainViewModel) {
                         )
                         Text(
                             text = if (activeTab == "scans") {
-                                if (scans.isEmpty()) "No saved valuations yet" else "${scans.size} saved in your cloud account"
+                                if (scans.isEmpty()) "No saved valuations yet" else "${filteredScans.size} of ${scans.size} saved in cloud"
                             } else {
                                 if (watchlist.isEmpty()) "Track gadgets over time" else "${watchlist.size} watched gadget(s)"
                             },
@@ -131,15 +157,56 @@ fun HistoryScreen(viewModel: MainViewModel) {
                         )
                     }
                     if (activeTab == "scans" && scans.isNotEmpty()) {
-                        IconButton(
-                            onClick = { showClearDialog = true },
-                            modifier = Modifier.testTag("clear_all_history_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteSweep,
-                                contentDescription = "Clear all history",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    val header = "Date,Gadget,Brand,Category,Condition,UK Used Min,UK Used Max,Fairly Used Min,Fairly Used Max,Adjusted Min,Adjusted Max,Trend,Confidence"
+                                    val rows = filteredScans.joinToString("\n") { s ->
+                                        listOf(
+                                            csvEscape(formatTimestampDate(s.createdAt?.toDate()?.time)),
+                                            csvEscape(s.gadgetName),
+                                            csvEscape(s.brand),
+                                            csvEscape(s.category),
+                                            csvEscape(s.physicalCondition),
+                                            s.ukUsedMin.toString(),
+                                            s.ukUsedMax.toString(),
+                                            s.fairlyUsedMin.toString(),
+                                            s.fairlyUsedMax.toString(),
+                                            s.adjustedMin.toString(),
+                                            s.adjustedMax.toString(),
+                                            csvEscape(s.marketTrend),
+                                            s.confidenceScore.toString()
+                                        ).joinToString(",")
+                                    }
+                                    runCatching {
+                                        exportCsvReport(
+                                            context = context,
+                                            filename = "gadget_valuer_history.csv",
+                                            csvContent = "$header\n$rows\n",
+                                            chooserTitle = "Export Valuation History CSV"
+                                        )
+                                    }.onFailure {
+                                        viewModel.emitMessage("Could not export CSV report.")
+                                    }
+                                },
+                                modifier = Modifier.testTag("export_history_csv_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "Export CSV",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(
+                                onClick = { showClearDialog = true },
+                                modifier = Modifier.testTag("clear_all_history_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteSweep,
+                                    contentDescription = "Clear all history",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
@@ -183,6 +250,39 @@ fun HistoryScreen(viewModel: MainViewModel) {
             }
 
             if (activeTab == "scans") {
+                if (scans.isNotEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Search gadget name or brand...") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("history_search_input")
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf("All", "Phone", "Laptop", "Tablet", "Smartwatch").forEach { cat ->
+                                    FilterChip(
+                                        selected = selectedCategory == cat,
+                                        onClick = { selectedCategory = cat },
+                                        label = { Text(cat) },
+                                        modifier = Modifier.testTag("history_cat_${cat.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (scans.isEmpty()) {
                     item {
                         EmptyHistoryCard(
@@ -192,8 +292,20 @@ fun HistoryScreen(viewModel: MainViewModel) {
                             onCta = { viewModel.switchTab(AppRoutes.SCAN) }
                         )
                     }
+                } else if (filteredScans.isEmpty()) {
+                    item {
+                        EmptyHistoryCard(
+                            icon = Icons.Default.Search,
+                            message = "No scans match your search or category filter.",
+                            cta = "Clear Filters",
+                            onCta = {
+                                searchQuery = ""
+                                selectedCategory = "All"
+                            }
+                        )
+                    }
                 } else {
-                    items(scans, key = { it.id }) { scan ->
+                    items(filteredScans, key = { it.id }) { scan ->
                         ScanHistoryCard(
                             scan = scan,
                             onViewDetails = { viewModel.openScanDetail(scan) },
@@ -217,6 +329,7 @@ fun HistoryScreen(viewModel: MainViewModel) {
                             item = watch,
                             isRefreshing = refreshingWatchId == watch.id,
                             onRefresh = { viewModel.refreshWatchlistPrice(watch) },
+                            onEditTarget = { targetEditItem = watch },
                             onDelete = { viewModel.deleteWatchlistItem(watch.id) }
                         )
                     }
@@ -244,6 +357,63 @@ fun HistoryScreen(viewModel: MainViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { showClearDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    val editingTarget = targetEditItem
+    if (editingTarget != null) {
+        var amountText by remember(editingTarget.id) {
+            mutableStateOf(editingTarget.targetPriceNgn?.takeIf { it > 0L }?.toString().orEmpty())
+        }
+        AlertDialog(
+            onDismissRequest = { targetEditItem = null },
+            title = { Text("Target Price Alert") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Get highlighted and alerted when ${editingTarget.gadgetName} drops to or below your target UK Used price.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it.filter { ch -> ch.isDigit() }.take(9) },
+                        label = { Text("Target price (NGN)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("watchlist_target_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val parsed = amountText.toLongOrNull()?.takeIf { it > 0L }
+                        viewModel.updateWatchlistTargetPrice(editingTarget.id, parsed)
+                        targetEditItem = null
+                    },
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Save Target")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (editingTarget.targetPriceNgn != null) {
+                        TextButton(
+                            onClick = {
+                                viewModel.updateWatchlistTargetPrice(editingTarget.id, null)
+                                targetEditItem = null
+                            }
+                        ) {
+                            Text("Clear", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(onClick = { targetEditItem = null }) { Text("Cancel") }
+                }
             }
         )
     }
@@ -305,12 +475,20 @@ private fun WatchlistCard(
     item: WatchlistItemDoc,
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
+    onEditTarget: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val target = item.targetPriceNgn?.takeIf { it > 0L }
+    val ukMid = (item.latestUkMin + item.latestUkMax) / 2L
+    val isTargetHit = target != null && (item.latestUkMin <= target || ukMid <= target)
+
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            if (isTargetHit) 1.5.dp else 1.dp,
+            if (isTargetHit) TrendRising else MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("watchlist_card_${item.id}")
@@ -322,12 +500,31 @@ private fun WatchlistCard(
                 verticalAlignment = Alignment.Top
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "${item.brand} • ${item.category}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "${item.brand} • ${item.category}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (isTargetHit) {
+                            Surface(
+                                color = TrendRisingSoft,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "Target Hit!",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TrendRising,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = item.gadgetName,
                         style = MaterialTheme.typography.titleMedium,
@@ -372,6 +569,29 @@ private fun WatchlistCard(
                     )
                 }
                 MarketTrendBadge(trend = item.marketTrend)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = target != null,
+                    onClick = onEditTarget,
+                    leadingIcon = { Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = {
+                        Text(
+                            text = if (target != null) "Target: ${formatNaira(target)}" else "Set Target Alert",
+                            maxLines = 1
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = if (isTargetHit) TrendRisingSoft else MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = if (isTargetHit) TrendRising else MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.testTag("edit_target_${item.id}")
+                )
             }
 
             PriceTrendLineChart(pricePoints = item.pricePoints)
@@ -743,7 +963,8 @@ fun ScanDetailScreen(viewModel: MainViewModel) {
                 brand = item.brand,
                 category = item.category,
                 ukMin = item.ukUsedMin,
-                ukMax = item.ukUsedMax
+                ukMax = item.ukUsedMax,
+                deviceName = item.gadgetName
             )
 
             Spacer(modifier = Modifier.height(16.dp))
